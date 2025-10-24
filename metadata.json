@@ -1,0 +1,5 @@
+{
+  "name": "MathMark: Markdown to HTML Math Converter",
+  "description": "An intuitive web application to convert Markdown with embedded LaTeX into beautifully rendered, standalone HTML documents. Features a live editor, file uploads, and a three-pane view for input, preview, and HTML source.",
+  "requestFramePermissions": []
+}
