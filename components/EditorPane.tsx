@@ -1,4 +1,3 @@
-
 import React, { useRef } from 'react';
 import { UploadIcon } from './icons';
 
@@ -22,7 +21,7 @@ export const EditorPane: React.FC<EditorPaneProps> = ({ value, onChange, onFileS
   };
 
   return (
-    <div className="flex flex-col md:w-1/3 bg-gray-800 rounded-lg border border-gray-700 shadow-lg overflow-hidden">
+    <div className="flex flex-col md:w-1/2 bg-gray-800 rounded-lg border border-gray-700 shadow-lg overflow-hidden focus-within:ring-2 focus-within:ring-cyan-500 focus-within:ring-inset transition-shadow duration-200">
       <div className="flex justify-between items-center p-2 bg-gray-700/50 border-b border-gray-700">
         <h2 className="font-semibold text-sm text-gray-300">Markdown Input</h2>
         <button

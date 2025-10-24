@@ -15,10 +15,45 @@ interface PreviewPaneProps {
   htmlContent: string;
   setStatus: (status: Status) => void;
   setError: (error: string | null) => void;
+  isTabbed?: boolean;
 }
 
-export const PreviewPane: React.FC<PreviewPaneProps> = ({ htmlContent, setStatus, setError }) => {
+/**
+ * Generates clipboard data from an HTML element.
+ * Creates a rich HTML version and a plain text version where MathJax
+ * elements are replaced with their raw LaTeX source code.
+ * @param sourceElement The HTML element to process.
+ * @returns An object with `htmlText` and `plainText`.
+ */
+const getClipboardData = (sourceElement: HTMLElement) => {
+    // Create a clone to avoid manipulating the live DOM.
+    const contentClone = sourceElement.cloneNode(true) as HTMLElement;
+    
+    // Clean up "Copy LaTeX" popups from the clone.
+    contentClone.querySelectorAll('.latex-copy-popup').forEach(el => el.remove());
+
+    // The HTML version is the cleaned clone's innerHTML.
+    const htmlText = contentClone.innerHTML;
+    
+    // In the same clone, replace MathJax containers with their LaTeX source for plain text.
+    contentClone.querySelectorAll('mjx-container').forEach(container => {
+      const script = container.querySelector('script[type^="math/tex"]');
+      if (script && script.textContent) {
+        const latexNode = document.createTextNode(script.textContent);
+        container.parentNode?.replaceChild(latexNode, container);
+      }
+    });
+    
+    // Get innerText from the modified clone to get the plain text version.
+    const plainText = contentClone.innerText;
+
+    return { htmlText, plainText };
+}
+
+
+export const PreviewPane: React.FC<PreviewPaneProps> = ({ htmlContent, setStatus, setError, isTabbed = false }) => {
   const previewRef = useRef<HTMLDivElement>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
   const [copyText, setCopyText] = useState('Copy');
 
   const setupLatexCopyListeners = useCallback(() => {
@@ -80,24 +115,74 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({ htmlContent, setStatus
       }
     }
   }, [htmlContent, setStatus, setError, setupLatexCopyListeners]);
+  
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key === 'a') {
+        if (document.activeElement === containerRef.current) {
+          event.preventDefault();
+          
+          const selection = window.getSelection();
+          if (selection && previewRef.current) {
+            const range = document.createRange();
+            range.selectNodeContents(previewRef.current);
+            selection.removeAllRanges();
+            selection.addRange(range);
+          }
+        }
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, []);
+
+  // Effect to handle Ctrl+C (or Cmd+C) copy events within the preview pane.
+  useEffect(() => {
+    const previewElement = previewRef.current;
+    if (!previewElement) return;
+
+    const handleCopyEvent = (event: ClipboardEvent) => {
+        const selection = document.getSelection();
+        // Check if the selection is valid and is inside the preview pane.
+        if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return;
+        if (!previewElement.contains(selection.anchorNode) || !previewElement.contains(selection.focusNode)) return;
+        if (!event.clipboardData) return;
+
+        event.preventDefault();
+
+        const selectedFragment = selection.getRangeAt(0).cloneContents();
+        const container = document.createElement('div');
+        container.appendChild(selectedFragment);
+
+        const { htmlText, plainText } = getClipboardData(container);
+        
+        event.clipboardData.setData('text/html', htmlText);
+        event.clipboardData.setData('text/plain', plainText);
+
+        setCopyText('Copied!');
+        setTimeout(() => setCopyText('Copy'), 2000);
+    };
+
+    previewElement.addEventListener('copy', handleCopyEvent);
+
+    return () => {
+        previewElement.removeEventListener('copy', handleCopyEvent);
+    };
+  }, []);
 
   const handleCopy = async () => {
     if (!previewRef.current) return;
   
     try {
-      // Create a clone of the preview content to manipulate without affecting the live DOM.
-      const contentClone = previewRef.current.cloneNode(true) as HTMLElement;
-      
-      // Remove all "Copy LaTeX" popups from the clone to ensure they aren't copied.
-      contentClone.querySelectorAll('.latex-copy-popup').forEach(el => el.remove());
-  
-      const plainText = contentClone.innerText;
-      const htmlText = contentClone.innerHTML;
+      const { htmlText, plainText } = getClipboardData(previewRef.current);
   
       const htmlBlob = new Blob([htmlText], { type: 'text/html' });
       const textBlob = new Blob([plainText], { type: 'text/plain' });
   
-      // Use the Clipboard API to write both HTML and plain text versions.
       const clipboardItem = new ClipboardItem({
         'text/html': htmlBlob,
         'text/plain': textBlob,
@@ -108,11 +193,10 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({ htmlContent, setStatus
       setCopyText('Copied!');
     } catch (err) {
       console.error('Failed to copy rich text, falling back to plain text.', err);
-      // Fallback for older browsers or environments that don't support rich text copy
+      // Fallback for older browsers or environments
       try {
-        const contentClone = previewRef.current.cloneNode(true) as HTMLElement;
-        contentClone.querySelectorAll('.latex-copy-popup').forEach(el => el.remove());
-        await navigator.clipboard.writeText(contentClone.innerText);
+        const { plainText } = getClipboardData(previewRef.current);
+        await navigator.clipboard.writeText(plainText);
         setCopyText('Copied!');
       } catch (fallbackErr) {
         console.error('Fallback plain text copy failed:', fallbackErr);
@@ -136,8 +220,22 @@ export const PreviewPane: React.FC<PreviewPaneProps> = ({ htmlContent, setStatus
     URL.revokeObjectURL(url);
   };
 
+  const handleContainerClick = () => {
+    containerRef.current?.focus();
+  };
+
+  const wrapperClass = isTabbed
+    ? "flex flex-col h-full bg-gray-800"
+    : "flex flex-col md:w-1/3 bg-gray-800 rounded-lg border border-gray-700 shadow-lg overflow-hidden";
+
   return (
-    <div className="flex flex-col md:w-1/3 bg-gray-800 rounded-lg border border-gray-700 shadow-lg overflow-hidden">
+    <div
+      ref={containerRef}
+      className={`${wrapperClass} focus:outline-none focus:ring-2 focus:ring-cyan-500 focus:ring-inset transition-shadow duration-200`}
+      tabIndex={-1}
+      onClick={handleContainerClick}
+      aria-label="Rendered Preview Pane"
+    >
       <div className="flex justify-between items-center p-2 bg-gray-700/50 border-b border-gray-700">
         <h2 className="font-semibold text-sm text-gray-300">Rendered Preview</h2>
         <div className="flex gap-2">
